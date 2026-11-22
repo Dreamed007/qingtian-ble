@@ -1,0 +1,535 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover, maximum-scale=1.0, user-scalable=no">
+<meta name="theme-color" content="#FDF8F3">
+<title>晴天 · 蓝牙遥控</title>
+<style>
+  :root{
+    --bg1:#FDF8F3;
+    --bg2:#F2E6D8;
+    --card:#FFFFFF;
+    --ink:#4A3F35;
+    --ink-soft:#9A8B7D;
+    --accent:#FF8A5B;
+    --accent-deep:#F2703D;
+    --accent-soft:#FFE7DB;
+    --ok:#4CC38A;
+    --line:rgba(74,63,53,.08);
+    --shadow:0 6px 20px rgba(163,124,92,.14);
+  }
+  *{box-sizing:border-box;-webkit-tap-highlight-color:transparent;}
+  html,body{height:100%;}
+  body{
+    margin:0;
+    font-family:-apple-system,BlinkMacSystemFont,"PingFang SC","Microsoft YaHei",system-ui,sans-serif;
+    color:var(--ink);
+    background:linear-gradient(170deg,var(--bg1) 0%,var(--bg2) 100%);
+    background-attachment:fixed;
+    padding:env(safe-area-inset-top) 18px calc(28px + env(safe-area-inset-bottom));
+    display:flex;
+    justify-content:center;
+  }
+  .app{width:100%;max-width:460px;}
+
+  /* ---------- 顶部 ---------- */
+  header{
+    padding:26px 4px 18px;
+    display:flex;
+    align-items:center;
+    gap:14px;
+  }
+  .logo{
+    width:54px;height:54px;flex:0 0 54px;
+    border-radius:18px;
+    background:linear-gradient(145deg,#FFB088,#FF7A45);
+    display:flex;align-items:center;justify-content:center;
+    box-shadow:0 8px 18px rgba(255,122,69,.32);
+  }
+  .logo svg{width:30px;height:30px;}
+  h1{
+    font-size:22px;margin:0 0 3px;font-weight:700;letter-spacing:.5px;
+  }
+  .sub{font-size:12.5px;color:var(--ink-soft);letter-spacing:.3px;}
+
+  /* ---------- 状态卡 ---------- */
+  .status-card{
+    background:var(--card);
+    border-radius:22px;
+    padding:16px 18px;
+    box-shadow:var(--shadow);
+    display:flex;align-items:center;gap:12px;
+    margin-bottom:14px;
+  }
+  .dot{
+    width:11px;height:11px;border-radius:50%;
+    background:#D9CFC4;flex:0 0 11px;
+    box-shadow:0 0 0 4px rgba(217,207,196,.28);
+    transition:.3s;
+  }
+  .dot.on{
+    background:var(--ok);
+    box-shadow:0 0 0 4px rgba(76,195,138,.2);
+    animation:pulse 1.8s infinite;
+  }
+  @keyframes pulse{
+    0%,100%{box-shadow:0 0 0 4px rgba(76,195,138,.2);}
+    50%{box-shadow:0 0 0 8px rgba(76,195,138,.06);}
+  }
+  .status-text{flex:1;min-width:0;}
+  .status-title{font-size:14.5px;font-weight:600;}
+  .status-device{
+    font-size:11.5px;color:var(--ink-soft);margin-top:2px;
+    white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
+  }
+  .btn-connect{
+    border:none;border-radius:14px;
+    padding:11px 18px;
+    font-size:13.5px;font-weight:600;font-family:inherit;
+    color:#fff;background:linear-gradient(145deg,#FF9A6C,var(--accent-deep));
+    box-shadow:0 5px 14px rgba(242,112,61,.3);
+    transition:transform .12s,box-shadow .12s,opacity .2s;
+    cursor:pointer;
+  }
+  .btn-connect:active{transform:scale(.96);box-shadow:0 3px 8px rgba(242,112,61,.3);}
+  .btn-connect.ghost{
+    background:#F5EFE8;color:#8A7A6C;box-shadow:none;
+  }
+
+  /* ---------- 方向控制 ---------- */
+  .section-label{
+    font-size:12px;font-weight:600;color:var(--ink-soft);
+    letter-spacing:1.6px;padding:10px 6px 10px;
+  }
+  .dpad{
+    display:grid;
+    grid-template-columns:repeat(3,1fr);
+    grid-template-rows:repeat(3,1fr);
+    gap:11px;
+    aspect-ratio:1/1;
+    margin-bottom:8px;
+  }
+  .key{
+    border:none;border-radius:24px;
+    background:var(--card);
+    box-shadow:var(--shadow);
+    display:flex;flex-direction:column;
+    align-items:center;justify-content:center;gap:5px;
+    font-family:inherit;color:var(--ink);
+    cursor:pointer;
+    transition:transform .12s,box-shadow .12s,background .2s,opacity .2s;
+    padding:0;
+  }
+  .key:active{transform:scale(.95);background:var(--accent-soft);}
+  .key svg{width:30px;height:30px;stroke:var(--accent-deep);stroke-width:2.1;fill:none;stroke-linecap:round;stroke-linejoin:round;}
+  .key span{font-size:12.5px;font-weight:600;color:#6B5C4E;}
+  .key.center{
+    background:linear-gradient(145deg,#FFE9DD,#FFD9C6);
+    box-shadow:none;
+  }
+  .key.center svg{width:38px;height:38px;stroke:#B97A55;}
+  .key.center span{font-size:11px;color:#B97A55;font-weight:500;}
+
+  /* ---------- 动作按钮 ---------- */
+  .acts{
+    display:grid;
+    grid-template-columns:repeat(2,1fr);
+    gap:11px;
+  }
+  .act{
+    border:none;border-radius:19px;
+    background:var(--card);
+    box-shadow:var(--shadow);
+    padding:16px 14px;
+    display:flex;align-items:center;gap:11px;
+    font-family:inherit;cursor:pointer;
+    transition:transform .12s,box-shadow .12s,background .2s,opacity .2s;
+    text-align:left;
+  }
+  .act:active{transform:scale(.97);background:var(--accent-soft);}
+  .act-icon{
+    width:34px;height:34px;flex:0 0 34px;border-radius:11px;
+    background:var(--accent-soft);
+    display:flex;align-items:center;justify-content:center;
+  }
+  .act-icon svg{width:18px;height:18px;stroke:var(--accent-deep);stroke-width:2;fill:none;stroke-linecap:round;stroke-linejoin:round;}
+  .act-name{font-size:14px;font-weight:600;}
+  .act-code{font-size:10.5px;color:var(--ink-soft);margin-top:2px;letter-spacing:.5px;}
+
+  [disabled]{opacity:.4;pointer-events:none;}
+
+  /* ---------- 日志 ---------- */
+  .log-card{
+    background:rgba(255,255,255,.72);
+    border:1px solid var(--line);
+    border-radius:18px;
+    padding:13px 15px;
+    min-height:76px;
+    max-height:150px;
+    overflow-y:auto;
+    font-size:12.5px;
+    line-height:1.85;
+    color:#7A6B5D;
+    margin-top:12px;
+  }
+  .log-empty{color:#BBAE9F;}
+  .log-line{display:flex;gap:8px;align-items:baseline;}
+  .log-time{color:#C2B5A7;font-size:10.5px;font-variant-numeric:tabular-nums;}
+  .log-hex{
+    font-family:ui-monospace,Menlo,Consolas,monospace;
+    color:var(--accent-deep);font-weight:600;font-size:11.5px;
+  }
+
+  /* ---------- 提示卡 ---------- */
+  .notice{
+    margin-top:14px;
+    background:#FFF6E8;
+    border:1px solid #FFE3BC;
+    border-radius:16px;
+    padding:14px 16px;
+    font-size:12.5px;
+    line-height:1.75;
+    color:#9A7B45;
+  }
+  .notice b{color:#8A6528;}
+  .notice.hide{display:none;}
+
+  footer{
+    text-align:center;font-size:11px;color:#C2B5A7;
+    padding:22px 0 6px;letter-spacing:.4px;
+  }
+</style>
+</head>
+<body>
+<div class="app">
+
+  <header>
+    <div class="logo">
+      <svg viewBox="0 0 24 24" fill="#fff">
+        <ellipse cx="7.2" cy="7.4" rx="2" ry="2.6"/>
+        <ellipse cx="12" cy="6.2" rx="2" ry="2.7"/>
+        <ellipse cx="16.8" cy="7.4" rx="2" ry="2.6"/>
+        <path d="M12 10.2c3.3 0 6 2.2 6 4.9 0 2.1-1.8 3.4-4 3.4-.9 0-1.4-.3-2-.3s-1.1.3-2 .3c-2.2 0-4-1.3-4-3.4 0-2.7 2.7-4.9 6-4.9z"/>
+      </svg>
+    </div>
+    <div>
+      <h1>晴天</h1>
+      <div class="sub">蓝牙遥控 · MachineDog_BLE</div>
+    </div>
+  </header>
+
+  <!-- 连接状态 -->
+  <div class="status-card">
+    <div class="dot" id="dot"></div>
+    <div class="status-text">
+      <div class="status-title" id="statusTitle">未连接</div>
+      <div class="status-device" id="statusDevice">点击右侧按钮搜索晴天</div>
+    </div>
+    <button class="btn-connect" id="btnConnect">连接</button>
+  </div>
+
+  <!-- 方向控制 -->
+  <div class="section-label">移动</div>
+  <div class="dpad" id="dpad">
+    <div></div>
+    <button class="key" data-cmd="0x01" disabled>
+      <svg viewBox="0 0 24 24"><path d="M12 19V5M6 11l6-6 6 6"/></svg>
+      <span>前进</span>
+    </button>
+    <div></div>
+
+    <button class="key" data-cmd="0x03" disabled>
+      <svg viewBox="0 0 24 24"><path d="M19 12H5M11 6l-6 6 6 6"/></svg>
+      <span>左转</span>
+    </button>
+    <div class="key center">
+      <svg viewBox="0 0 24 24" fill="none" stroke="#B97A55">
+        <ellipse cx="7.2" cy="7.4" rx="2" ry="2.6"/>
+        <ellipse cx="12" cy="6.2" rx="2" ry="2.7"/>
+        <ellipse cx="16.8" cy="7.4" rx="2" ry="2.6"/>
+        <path d="M12 10.2c3.3 0 6 2.2 6 4.9 0 2.1-1.8 3.4-4 3.4-.9 0-1.4-.3-2-.3s-1.1.3-2 .3c-2.2 0-4-1.3-4-3.4 0-2.7 2.7-4.9 6-4.9z"/>
+      </svg>
+      <span>晴天</span>
+    </div>
+    <button class="key" data-cmd="0x04" disabled>
+      <svg viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6"/></svg>
+      <span>右转</span>
+    </button>
+
+    <div></div>
+    <button class="key" data-cmd="0x02" disabled>
+      <svg viewBox="0 0 24 24"><path d="M12 5v14M18 13l-6 6-6-6"/></svg>
+      <span>后退</span>
+    </button>
+    <div></div>
+  </div>
+
+  <!-- 动作 -->
+  <div class="section-label">动作</div>
+  <div class="acts">
+    <button class="act" data-cmd="0x05" disabled>
+      <div class="act-icon">
+        <svg viewBox="0 0 24 24"><path d="M7 11V6.5a1.5 1.5 0 0 1 3 0V11M10 10.5V5a1.5 1.5 0 0 1 3 0v5M13 10.5V6a1.5 1.5 0 0 1 3 0v7M16 9.5a1.5 1.5 0 0 1 3 0V14a6 6 0 0 1-6 6h-1.6a5.4 5.4 0 0 1-4.2-2l-2.6-3.4a1.5 1.5 0 0 1 2.3-1.9L8 14"/></svg>
+      </div>
+      <div>
+        <div class="act-name">握手</div>
+        <div class="act-code">05</div>
+      </div>
+    </button>
+
+    <button class="act" data-cmd="0x06" disabled>
+      <div class="act-icon">
+        <svg viewBox="0 0 24 24"><path d="M12 4v10M8 10l4 4 4-4M5 19h14"/></svg>
+      </div>
+      <div>
+        <div class="act-name">蹲下</div>
+        <div class="act-code">06</div>
+      </div>
+    </button>
+
+    <button class="act" data-cmd="0x07" disabled>
+      <div class="act-icon">
+        <svg viewBox="0 0 24 24"><path d="M12 3l2.2 5.4 5.8.5-4.4 3.8 1.3 5.7L12 15.4 7.1 18.4l1.3-5.7L4 8.9l5.8-.5z"/></svg>
+      </div>
+      <div>
+        <div class="act-name">表演</div>
+        <div class="act-code">07</div>
+      </div>
+    </button>
+
+    <button class="act" data-cmd="0x0A" disabled>
+      <div class="act-icon">
+        <svg viewBox="0 0 24 24"><path d="M9 18V6l10-2v12"/><circle cx="6.5" cy="18" r="2.5"/><circle cx="16.5" cy="16" r="2.5"/></svg>
+      </div>
+      <div>
+        <div class="act-name">音乐</div>
+        <div class="act-code">0A</div>
+      </div>
+    </button>
+
+    <button class="act" data-cmd="0x0B" disabled>
+      <div class="act-icon">
+        <svg viewBox="0 0 24 24"><path d="M5 6l8 6-8 6zM15 6l5 6-5 6z"/></svg>
+      </div>
+      <div>
+        <div class="act-name">下一首</div>
+        <div class="act-code">0B</div>
+      </div>
+    </button>
+
+    <button class="act" data-cmd="0x08" disabled>
+      <div class="act-icon">
+        <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5zM16 9l4 6M20 9l-4 6"/></svg>
+      </div>
+      <div>
+        <div class="act-name">安静</div>
+        <div class="act-code">08</div>
+      </div>
+    </button>
+
+    <button class="act" data-cmd="0x09" disabled>
+      <div class="act-icon">
+        <svg viewBox="0 0 24 24"><path d="M11 5L6 9H3v6h3l5 4V5zM15.5 8.5a5 5 0 0 1 0 7M18.5 6a8.5 8.5 0 0 1 0 12"/></svg>
+      </div>
+      <div>
+        <div class="act-name">恢复</div>
+        <div class="act-code">09</div>
+      </div>
+    </button>
+  </div>
+
+  <!-- 回传日志 -->
+  <div class="section-label">晴天回应</div>
+  <div class="log-card" id="log">
+    <div class="log-empty" id="logEmpty">连接后，晴天执行动作会在这里显示</div>
+  </div>
+
+  <!-- 浏览器提示 -->
+  <div class="notice hide" id="notice">
+    <b>当前浏览器不支持网页蓝牙</b><br>
+    请用 <b>Android 版 Chrome</b> 打开本页面。<br>
+    iPhone 请安装 <b>Bluefy</b> 浏览器后打开本页面。<br>
+    （微信 / QQ 内置浏览器、Safari 无法使用）
+  </div>
+
+  <footer>MachineDog · 晴天</footer>
+</div>
+
+<script>
+/* ==========================================================================
+ *  晴天 BLE 遥控网页
+ *  协议：Nordic UART Service
+ *    Service : 6E400001-B5A3-5378-0D64-20000A1995DB
+ *    Write   : 6E400002-B5A3-5378-0D64-20000A1995DB  （手机 -> ESP32）
+ *    Notify  : 6E400003-B5A3-5378-0D64-20000A1995DB  （ESP32 -> 手机）
+ *  指令：单字节 HEX，01 前进 / 02 后退 / 03 左转 / 04 右转
+ *        05 握手 / 06 蹲下 / 07 表演 / 08 安静 / 09 恢复 / 0A 音乐 / 0B 下一首
+ * ========================================================================== */
+
+const SERVICE_UUID = '6e400001-b5a3-5378-0d64-20000a1995db';
+const CHAR_WRITE   = '6e400002-b5a3-5378-0d64-20000a1995db';
+const CHAR_NOTIFY  = '6e400003-b5a3-5378-0d64-20000a1995db';
+
+/* 指令码 -> 中文名，用于日志显示 */
+const CMD_NAME = {
+  0x01: '前进', 0x02: '后退', 0x03: '左转',  0x04: '右转',
+  0x05: '握手', 0x06: '蹲下', 0x07: '表演',  0x08: '安静',
+  0x09: '恢复', 0x0A: '音乐', 0x0B: '下一首'
+};
+
+const $ = id => document.getElementById(id);
+const dot         = $('dot');
+const statusTitle = $('statusTitle');
+const statusDevice= $('statusDevice');
+const btnConnect  = $('btnConnect');
+const logBox      = $('log');
+const logEmpty    = $('logEmpty');
+const notice      = $('notice');
+
+let device = null;
+let charWrite = null;
+let charNotify = null;
+let connecting = false;
+
+/* ---------------- 按钮可用性 ---------------- */
+function setButtonsEnabled(on) {
+  document.querySelectorAll('[data-cmd]').forEach(el => { el.disabled = !on; });
+}
+
+function setConnectedUI(connected, name) {
+  dot.classList.toggle('on', connected);
+  statusTitle.textContent = connected ? '已连接' : '未连接';
+  statusDevice.textContent = connected
+    ? (name || 'MachineDog_BLE')
+    : '点击右侧按钮搜索晴天';
+  btnConnect.textContent = connected ? '断开' : '连接';
+  btnConnect.classList.toggle('ghost', connected);
+  setButtonsEnabled(connected);
+}
+
+/* ---------------- 日志 ---------------- */
+function addLog(text, hex) {
+  if (logEmpty) { logEmpty.remove(); }
+  const now = new Date();
+  const t = String(now.getHours()).padStart(2,'0') + ':' +
+            String(now.getMinutes()).padStart(2,'0') + ':' +
+            String(now.getSeconds()).padStart(2,'0');
+  const line = document.createElement('div');
+  line.className = 'log-line';
+  line.innerHTML = `<span class="log-time">${t}</span>` +
+                   (hex ? `<span class="log-hex">${hex}</span>` : '') +
+                   `<span>${text}</span>`;
+  logBox.prepend(line);
+  while (logBox.children.length > 12) logBox.lastElementChild.remove();
+}
+
+/* ---------------- 连接 ---------------- */
+async function connect() {
+  if (!navigator.bluetooth) {
+    notice.classList.remove('hide');
+    return;
+  }
+  if (connecting) return;
+  connecting = true;
+  btnConnect.textContent = '连接中…';
+  statusTitle.textContent = '正在搜索…';
+
+  try {
+    device = await navigator.bluetooth.requestDevice({
+      // 同时按名称前缀和服务 UUID 过滤，兼容不同手机蓝牙栈
+      filters: [
+        { namePrefix: 'MachineDog' },
+        { services: [SERVICE_UUID] }
+      ],
+      optionalServices: [SERVICE_UUID]
+    });
+
+    device.addEventListener('gattserverdisconnected', onDisconnected);
+
+    const server  = await device.gatt.connect();
+    const service = await server.getPrimaryService(SERVICE_UUID);
+
+    charWrite  = await service.getCharacteristic(CHAR_WRITE);
+    charNotify = await service.getCharacteristic(CHAR_NOTIFY);
+
+    // 订阅通知：STM32 执行动作后回传的字节会从这里进来
+    await charNotify.startNotifications();
+    charNotify.addEventListener('characteristicvaluechanged', onNotify);
+
+    setConnectedUI(true, device.name);
+    addLog('连接成功，可以指挥晴天了');
+  } catch (err) {
+    console.error(err);
+    setConnectedUI(false);
+    if (err && err.name === 'NotFoundError') {
+      statusDevice.textContent = '已取消选择';
+    } else {
+      statusDevice.textContent = '连接失败：' + (err.message || err);
+    }
+  } finally {
+    connecting = false;
+  }
+}
+
+function onDisconnected() {
+  setConnectedUI(false);
+  addLog('连接已断开');
+}
+
+/* ---------------- 发送队列 ----------------
+   串行化 GATT 写入，避免快速连点出现
+   "GATT operation already in progress" 错误 */
+let sendChain = Promise.resolve();
+
+function sendByte(cmd) {
+  if (!charWrite) return;
+  sendChain = sendChain.then(async () => {
+    const data = new Uint8Array([cmd]);
+    try {
+      if (charWrite.properties && charWrite.properties.writeWithoutResponse) {
+        await charWrite.writeValueWithoutResponse(data);
+      } else {
+        await charWrite.writeValue(data);
+      }
+    } catch (err) {
+      console.warn('发送失败', err);
+      addLog('发送失败：' + err.message);
+    }
+  });
+}
+
+/* ---------------- 接收通知 ---------------- */
+function onNotify(event) {
+  const dv = event.target.value;
+  const bytes = [];
+  for (let i = 0; i < dv.byteLength; i++) bytes.push(dv.getUint8(i));
+
+  const hex = bytes.map(b => b.toString(16).padStart(2,'0').toUpperCase()).join(' ');
+  const names = bytes.map(b => CMD_NAME[b] || ('未知 ' + b.toString(16))).join('/');
+  addLog('晴天已执行：' + names, hex);
+}
+
+/* ---------------- 事件绑定 ---------------- */
+btnConnect.addEventListener('click', async () => {
+  if (device && device.gatt && device.gatt.connected) {
+    device.gatt.disconnect();
+  } else {
+    await connect();
+  }
+});
+
+document.querySelectorAll('[data-cmd]').forEach(btn => {
+  btn.addEventListener('click', () => {
+    const cmd = parseInt(btn.dataset.cmd, 16);
+    sendByte(cmd);
+  });
+});
+
+/* 页面加载时检测浏览器支持 */
+if (!navigator.bluetooth) {
+  notice.classList.remove('hide');
+}
+</script>
+</body>
+</html>
