@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>晴天 · 远程遥控（跨网络）</title>
+<style>
+  *{box-sizing:border-box}
+  body{margin:0;font-family:system-ui,-apple-system,"Microsoft YaHei",Arial,sans-serif;
+       background:#0f1220;color:#e8ebff;display:flex;flex-direction:column;align-items:center;
+       min-height:100vh;padding:16px}
+  h1{font-size:20px;margin:8px 0 2px}
+  .sub{color:#8a90b8;font-size:12px;margin-bottom:14px;text-align:center;line-height:1.6}
+  .card{width:min(94vw,440px);background:#181c33;border:1px solid #262c4d;border-radius:14px;padding:14px}
+  label{display:block;font-size:12px;color:#8a90b8;margin:8px 0 4px}
+  input{width:100%;padding:10px;border-radius:9px;border:1px solid #2c3459;background:#11142a;color:#e8ebff;font-size:14px}
+  .row{display:flex;gap:8px;margin-top:12px}
+  button{font-family:inherit;cursor:pointer;border:0;border-radius:12px}
+  .btn-main{flex:1;padding:12px;background:#3b62d9;color:#fff;font-size:15px}
+  .btn-main:active{background:#2f4fb0}
+  .btn-ghost{padding:12px 14px;background:#232a4d;color:#c9cff0;font-size:14px}
+  #state{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:14px;min-height:20px}
+  .dot{width:10px;height:10px;border-radius:50%;background:#666;flex:0 0 auto}
+  .dot.on{background:#4ade80;box-shadow:0 0 8px #4ade80}
+  .dot.err{background:#f87171}
+  .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;width:min(94vw,440px);margin-top:14px}
+  .grid button{font-size:17px;padding:18px 0;background:#232a4d;color:#fff}
+  .grid button.dir{background:#2b3f7a}
+  .grid button:active{background:#3a4a8f;transform:scale(.96)}
+  .grid button:disabled{opacity:.4}
+  #log{margin-top:12px;font-size:12px;color:#9aa1c9;min-height:18px;text-align:center;width:min(94vw,440px)}
+  .hint{font-size:11px;color:#6f76a0;margin-top:10px;line-height:1.7}
+</style>
+</head>
+<body>
+  <h1>晴天 · 远程遥控</h1>
+  <div class="sub">跨网络控制（经巴法云中转）· 指令与蓝牙同一套<br>优先级：语音 &gt; 蓝牙 &gt; WiFi 远程</div>
+
+  <div class="card">
+    <label>巴法云私钥（控制台左上角「私钥」）</label>
+    <input id="uid" placeholder="32 位私钥" autocomplete="off">
+    <label>主题名（与 ESP32 里 BEMFA_TOPIC 一致）</label>
+    <input id="topic" placeholder="qtdog001" autocomplete="off">
+    <div class="row">
+      <button class="btn-main" id="saveBtn">保存并连接</button>
+      <button class="btn-ghost" id="configBtn">收起</button>
+    </div>
+    <div id="state"><span class="dot" id="dot"></span><span id="stateText">未配置</span></div>
+    <div class="hint">
+      原理：网页通过 HTTPS 请求把指令推到巴法云，晴天（ESP32）连网订阅该主题后收到指令。
+      人在外地、晴天在别处都能用；只要晴天那边有网（家里 WiFi 或它旁边的手机热点）。
+    </div>
+  </div>
+
+  <div class="grid" id="grid">
+    <button class="dir" data-b="3">左转</button><button class="dir" data-b="1">前进</button><button class="dir" data-b="4">右转</button>
+    <button data-b="5">握手</button><button class="dir" data-b="2">后退</button><button data-b="6">蹲下</button>
+    <button data-b="7">表演</button><button data-b="10">音乐</button><button data-b="11">下一首</button>
+    <button data-b="8">安静</button><button data-b="9">恢复</button>
+  </div>
+
+  <div id="log">先填私钥并保存</div>
+
+<script>
+(function () {
+  var CFG_KEY = 'qd_remote_http_v1';
+  var $ = function (id) { return document.getElementById(id); };
+  var uid = '', topic = '';
+  var pollTimer = null;
+
+  function setState(text, cls) {
+    $('stateText').textContent = text;
+    $('dot').className = 'dot' + (cls ? ' ' + cls : '');
+  }
+  function log(t) { $('log').textContent = t; }
+
+  function loadCfg() {
+    try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch (e) { return {}; }
+  }
+  function saveCfg() {
+    try { localStorage.setItem(CFG_KEY, JSON.stringify({ uid: uid, topic: topic })); } catch (e) {}
+  }
+
+  function setButtonsEnabled(on) {
+    var bs = $('grid').querySelectorAll('button');
+    for (var i = 0; i < bs.length; i++) bs[i].disabled = !on;
+  }
+  setButtonsEnabled(false);
+
+  // 恢复配置
+  var cfg = loadCfg();
+  $('uid').value = cfg.uid || '';
+  $('topic').value = cfg.topic || 'qtdog001';
+
+  function applyCfg() {
+    uid = $('uid').value.trim();
+    topic = $('topic').value.trim() || 'qtdog001';
+    if (!uid) { setState('请填写私钥', 'err'); setButtonsEnabled(false); return false; }
+    saveCfg();
+    setButtonsEnabled(true);
+    setState('已配置，可发送指令', 'on');
+    startPoll();
+    return true;
+  }
+
+  // 轮询设备在线状态（尽力而为，失败不影响发送）
+  function startPoll() {
+    if (pollTimer) clearInterval(pollTimer);
+    poll();
+    pollTimer = setInterval(poll, 6000);
+  }
+  function poll() {
+    if (!uid) return;
+    var url = 'https://apis.bemfa.com/vb/api/v2/topicInfo?uid=' +
+              encodeURIComponent(uid) + '&topic=' + encodeURIComponent(topic) + '&type=1';
+    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      var online = d && d.data && (d.data.online === true || d.data.online === 1);
+      setState(online ? '晴天在线' : '晴天离线（检查它是否联网）', online ? 'on' : 'err');
+    }).catch(function () { /* 忽略轮询失败 */ });
+  }
+
+  $('saveBtn').onclick = function () { if (applyCfg()) log('配置已保存，点下方按钮即可控制'); };
+
+  $('configBtn').onclick = function () {
+    var card = document.querySelector('.card');
+    var collapsed = card.dataset.collapsed === '1';
+    var inputs = card.querySelectorAll('label, input');
+    for (var i = 0; i < inputs.length; i++) inputs[i].style.display = collapsed ? '' : 'none';
+    card.dataset.collapsed = collapsed ? '0' : '1';
+    this.textContent = collapsed ? '收起' : '展开配置';
+  };
+
+  // 发送指令：HTTPS GET 推送到巴法云
+  function send(cmd, label) {
+    var url = 'https://apis.bemfa.com/va/sendMessage?uid=' + encodeURIComponent(uid) +
+              '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + encodeURIComponent(cmd);
+    log('发送中：' + label + '…');
+    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+      if (d && (d.code === 0 || d.code === '0')) {
+        log(label + ' 已送达云端 ✓（晴天联网即执行）');
+      } else {
+        log('推送失败：' + (d && d.message ? d.message : JSON.stringify(d)));
+      }
+    }).catch(function (e) {
+      log('网络错误：' + e.message + '（可能被浏览器跨域拦截）');
+    });
+  }
+
+  $('grid').addEventListener('click', function (ev) {
+    var btn = ev.target.closest('button[data-b]');
+    if (!btn) return;
+    if (!uid) { log('请先填写私钥并保存'); return; }
+    send(btn.getAttribute('data-b'), btn.textContent);
+  });
+})();
+</script>
+</body>
+</html>
