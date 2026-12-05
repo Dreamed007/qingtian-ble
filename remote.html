@@ -131,13 +131,41 @@
   };
 
   // 发送指令：HTTPS GET 推送到巴法云
+  // 发送后轮询巴法云，取 ESP32 回传的执行回执并显示明确状态
+  function waitAck() {
+    var sentAt = Date.now() / 1000;
+    var tries = 0;
+    var timer = setInterval(function () {
+      tries++;
+      var url = 'https://apis.bemfa.com/va/getmsg?uid=' + encodeURIComponent(uid) +
+                '&topic=' + encodeURIComponent(topic) + '&type=1';
+      fetch(url).then(function (r) { return r.json(); }).then(function (d) {
+        var item = d && d.data && d.data[0];
+        var msg = item && item.msg;
+        var t = item && item.unix ? item.unix : 0;
+        // 只接受本次发送之后产生的回执（容忍 3 秒时钟偏差）
+        if (msg && t >= sentAt - 3) {
+          if (msg === 'done')    { log('已执行 ✓'); clearInterval(timer); return; }
+          if (msg === 'busy')    { log('蓝牙优先中，请稍候'); clearInterval(timer); return; }
+          if (msg === 'dup')     { log('点击过快，已忽略'); clearInterval(timer); return; }
+          if (msg === 'timeout') { log('已下发，但晴天未回应（检查它是否开机/联网）'); clearInterval(timer); return; }
+          // sent / online / 数字指令 → 继续等
+        }
+        if (tries >= 7) { clearInterval(timer); log('已发送（未收到回执，晴天可能不在线）'); }
+      }).catch(function () {
+        if (tries >= 7) clearInterval(timer);
+      });
+    }, 800);
+  }
+
   function send(cmd, label) {
     var url = 'https://apis.bemfa.com/va/sendMessage?uid=' + encodeURIComponent(uid) +
               '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + encodeURIComponent(cmd);
     log('发送中：' + label + '…');
     fetch(url).then(function (r) { return r.json(); }).then(function (d) {
       if (d && (d.code === 0 || d.code === '0')) {
-        log(label + ' 已送达云端 ✓（晴天联网即执行）');
+        log(label + ' 已送达，等待执行回执…');
+        waitAck();
       } else {
         log('推送失败：' + (d && d.message ? d.message : JSON.stringify(d)));
       }
