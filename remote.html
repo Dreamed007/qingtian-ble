@@ -166,9 +166,20 @@
   function send(cmd, label) {
     // 有口令时按 "口令@指令" 发送，固件校验通过才执行
     var msg = token ? token + '@' + cmd : String(cmd);
+    log('发送中：' + label + '…');
+    // 先查晴天是否在线：离线直接提示，省掉 5 秒回执等待
+    var info = 'https://apis.bemfa.com/vb/api/v2/topicInfo?uid=' + encodeURIComponent(uid) +
+               '&topic=' + encodeURIComponent(topic) + '&type=1';
+    fetch(info).then(function (r) { return r.json(); }).then(function (d) {
+      var online = d && d.data && (d.data.online === true || d.data.online === 1);
+      if (!online) { log('晴天离线（未联网），指令未发送'); return; }
+      doSend(msg, label);
+    }).catch(function () { doSend(msg, label); });   // 查询失败也照常发送
+  }
+
+  function doSend(msg, label) {
     var url = 'https://apis.bemfa.com/va/sendMessage?uid=' + encodeURIComponent(uid) +
               '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + encodeURIComponent(msg);
-    log('发送中：' + label + '…');
     fetch(url).then(function (r) { return r.json(); }).then(function (d) {
       if (d && (d.code === 0 || d.code === '0')) {
         log(label + ' 已送达，等待执行回执…');

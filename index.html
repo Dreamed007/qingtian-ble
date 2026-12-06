@@ -343,9 +343,20 @@ function saveRemote() {
 function sendRemote(cmd, label) {
   // 有口令时按 "口令@指令" 发送，固件校验通过才执行
   const msg = token ? token + '@' + cmd : String(cmd);
+  addLog('远程发送：' + label + '…');
+  // 先查晴天是否在线：离线就直接提示，省掉 5 秒回执等待
+  const info = 'https://apis.bemfa.com/vb/api/v2/topicInfo?uid=' + encodeURIComponent(uid) +
+               '&topic=' + encodeURIComponent(topic) + '&type=1';
+  fetch(info).then(r => r.json()).then(d => {
+    const online = d && d.data && (d.data.online === true || d.data.online === 1);
+    if (!online) { addLog('晴天离线（未联网），指令未发送'); return; }
+    doSendRemote(msg, label);
+  }).catch(() => doSendRemote(msg, label));   // 查询失败也照常发送
+}
+
+function doSendRemote(msg, label) {
   const url = 'https://apis.bemfa.com/va/sendMessage?uid=' + encodeURIComponent(uid) +
               '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + encodeURIComponent(msg);
-  addLog('远程发送：' + label + '…');
   fetch(url).then(r => r.json()).then(d => {
     if (d && (d.code === 0 || d.code === '0')) waitAck();
     else addLog('推送失败：' + (d && d.message ? d.message : '未知'));
