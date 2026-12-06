@@ -41,6 +41,8 @@
     <input id="uid" placeholder="32 位私钥" autocomplete="off">
     <label>主题名（与 ESP32 里 BEMFA_TOPIC 一致）</label>
     <input id="topic" placeholder="qtdog001" autocomplete="off">
+    <label>控制口令（可选，需与固件 REMOTE_TOKEN 一致）</label>
+    <input id="token" placeholder="留空表示不启用口令" autocomplete="off">
     <div class="row">
       <button class="btn-main" id="saveBtn">保存并连接</button>
       <button class="btn-ghost" id="configBtn">收起</button>
@@ -65,7 +67,7 @@
 (function () {
   var CFG_KEY = 'qd_remote_http_v1';
   var $ = function (id) { return document.getElementById(id); };
-  var uid = '', topic = '';
+  var uid = '', topic = '', token = '';
   var pollTimer = null;
 
   function setState(text, cls) {
@@ -78,7 +80,7 @@
     try { return JSON.parse(localStorage.getItem(CFG_KEY)) || {}; } catch (e) { return {}; }
   }
   function saveCfg() {
-    try { localStorage.setItem(CFG_KEY, JSON.stringify({ uid: uid, topic: topic })); } catch (e) {}
+    try { localStorage.setItem(CFG_KEY, JSON.stringify({ uid: uid, topic: topic, token: token })); } catch (e) {}
   }
 
   function setButtonsEnabled(on) {
@@ -91,10 +93,12 @@
   var cfg = loadCfg();
   $('uid').value = cfg.uid || '';
   $('topic').value = cfg.topic || 'qtdog001';
+  $('token').value = cfg.token || '';
 
   function applyCfg() {
     uid = $('uid').value.trim();
     topic = $('topic').value.trim() || 'qtdog001';
+    token = $('token').value.trim();
     if (!uid) { setState('请填写私钥', 'err'); setButtonsEnabled(false); return false; }
     saveCfg();
     setButtonsEnabled(true);
@@ -148,6 +152,7 @@
           if (msg === 'done')    { log('已执行 ✓'); clearInterval(timer); return; }
           if (msg === 'busy')    { log('蓝牙优先中，请稍候'); clearInterval(timer); return; }
           if (msg === 'dup')     { log('点击过快，已忽略'); clearInterval(timer); return; }
+          if (msg === 'denied')  { log('口令错误，请检查「控制口令」'); clearInterval(timer); return; }
           if (msg === 'timeout') { log('已下发，但晴天未回应（检查它是否开机/联网）'); clearInterval(timer); return; }
           // sent / online / 数字指令 → 继续等
         }
@@ -159,8 +164,10 @@
   }
 
   function send(cmd, label) {
+    // 有口令时按 "口令@指令" 发送，固件校验通过才执行
+    var msg = token ? token + '@' + cmd : String(cmd);
     var url = 'https://apis.bemfa.com/va/sendMessage?uid=' + encodeURIComponent(uid) +
-              '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + encodeURIComponent(cmd);
+              '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + encodeURIComponent(msg);
     log('发送中：' + label + '…');
     fetch(url).then(function (r) { return r.json(); }).then(function (d) {
       if (d && (d.code === 0 || d.code === '0')) {
@@ -174,12 +181,33 @@
     });
   }
 
-  $('grid').addEventListener('click', function (ev) {
+  /* 点按发一次；方向键（1~4）按住超过 280ms 后每 500ms 连发，实现"按住一直走"。
+     动作键不连发。500ms 间隔大于固件 200ms 防抖，不会被误判为重复点击。 */
+  var HOLD_DELAY = 280, HOLD_INTERVAL = 500, holdTimer = null, holdInterval = null;
+  function stopHold() {
+    clearTimeout(holdTimer); clearInterval(holdInterval);
+    holdTimer = holdInterval = null;
+  }
+
+  $('grid').addEventListener('pointerdown', function (ev) {
     var btn = ev.target.closest('button[data-b]');
-    if (!btn) return;
+    if (!btn || btn.disabled) return;
+    ev.preventDefault();
     if (!uid) { log('请先填写私钥并保存'); return; }
-    send(btn.getAttribute('data-b'), btn.textContent);
+    var b = btn.getAttribute('data-b'), label = btn.textContent;
+    send(b, label);
+    if (parseInt(b, 10) >= 1 && parseInt(b, 10) <= 4) {   // 仅方向键连发
+      stopHold();
+      holdTimer = setTimeout(function () {
+        holdInterval = setInterval(function () { send(b, label); }, HOLD_INTERVAL);
+      }, HOLD_DELAY);
+    }
   });
+  $('grid').addEventListener('pointerleave', stopHold);
+  document.addEventListener('pointerup', stopHold);
+  document.addEventListener('pointercancel', stopHold);
+  $('grid').addEventListener('click', function (ev) { ev.preventDefault(); });
+  $('grid').addEventListener('contextmenu', function (ev) { ev.preventDefault(); });
 })();
 </script>
 </body>

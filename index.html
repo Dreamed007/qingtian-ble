@@ -124,6 +124,8 @@
     <input id="uid" placeholder="32 位私钥" autocomplete="off">
     <label>主题名（与 ESP32 里 BEMFA_TOPIC 一致）</label>
     <input id="topic" placeholder="qtdog001" autocomplete="off">
+    <label>控制口令（可选，需与固件 REMOTE_TOKEN 一致）</label>
+    <input id="token" placeholder="留空表示不启用口令" autocomplete="off">
     <div class="row">
       <button class="btn" onclick="saveRemote()">保存</button>
     </div>
@@ -193,9 +195,11 @@ let channel = 'ble';   // ble | remote
 /* ---- 蓝牙 ---- */
 let device = null, charWrite = null, charNotify = null, connecting = false;
 let sendChain = Promise.resolve();
+let manualDisconnect = false;   // 用户主动断开时不自动重连
+let reconnectTimer = null;
 
 /* ---- 远程 ---- */
-let uid = '', topic = 'qtdog001';
+let uid = '', topic = 'qtdog001', token = '';
 
 /* ======================== 日志 ======================== */
 function addLog(text) {
@@ -256,13 +260,19 @@ async function bleConnect() {
       filters: [{ namePrefix: 'MachineDog' }, { services: [SERVICE_UUID] }],
       optionalServices: [SERVICE_UUID]
     });
-    device.addEventListener('gattserverdisconnected', () => { addLog('蓝牙已断开'); refreshUI(); });
+    device.addEventListener('gattserverdisconnected', () => {
+      addLog('蓝牙已断开');
+      refreshUI();
+      if (!manualDisconnect) scheduleReconnect();   // 非手动断开则自动重连
+    });
     const server = await device.gatt.connect();
     const service = await server.getPrimaryService(SERVICE_UUID);
     charWrite = await service.getCharacteristic(CHAR_WRITE);
     charNotify = await service.getCharacteristic(CHAR_NOTIFY);
     await charNotify.startNotifications();
     charNotify.addEventListener('characteristicvaluechanged', onBleNotify);
+    manualDisconnect = false;
+    clearTimeout(reconnectTimer);
     addLog('蓝牙连接成功');
   } catch (err) {
     console.error(err);
@@ -290,27 +300,51 @@ function onBleNotify(event) {
   addLog('已执行：' + names.join('/'));
 }
 
+/* 断线自动重连：复用已配对的 device，无需重新弹选择框。
+   每 3 秒试一次，直到连上或用户手动断开。 */
+function scheduleReconnect() {
+  clearTimeout(reconnectTimer);
+  reconnectTimer = setTimeout(async () => {
+    if (!device || manualDisconnect || device.gatt.connected) return;
+    addLog('尝试自动重连…');
+    try {
+      const server = await device.gatt.connect();
+      const service = await server.getPrimaryService(SERVICE_UUID);
+      charWrite = await service.getCharacteristic(CHAR_WRITE);
+      charNotify = await service.getCharacteristic(CHAR_NOTIFY);
+      await charNotify.startNotifications();
+      charNotify.addEventListener('characteristicvaluechanged', onBleNotify);
+      addLog('已自动重连');
+    } catch (e) {
+      scheduleReconnect();   // 失败继续尝试
+    } finally { refreshUI(); }
+  }, 3000);
+}
+
 /* ======================== 远程逻辑 ======================== */
 function loadRemoteCfg() {
   try {
     const c = JSON.parse(localStorage.getItem('qd_remote_http_v1')) || {};
-    uid = c.uid || ''; topic = c.topic || 'qtdog001';
+    uid = c.uid || ''; topic = c.topic || 'qtdog001'; token = c.token || '';
   } catch (e) {}
-  $('uid').value = uid; $('topic').value = topic;
+  $('uid').value = uid; $('topic').value = topic; $('token').value = token;
 }
 
 function saveRemote() {
   uid = $('uid').value.trim();
   topic = $('topic').value.trim() || 'qtdog001';
+  token = $('token').value.trim();
   if (!uid) { addLog('请填写私钥'); return; }
-  try { localStorage.setItem('qd_remote_http_v1', JSON.stringify({ uid, topic })); } catch (e) {}
+  try { localStorage.setItem('qd_remote_http_v1', JSON.stringify({ uid, topic, token })); } catch (e) {}
   addLog('远程配置已保存');
   refreshUI();
 }
 
 function sendRemote(cmd, label) {
+  // 有口令时按 "口令@指令" 发送，固件校验通过才执行
+  const msg = token ? token + '@' + cmd : String(cmd);
   const url = 'https://apis.bemfa.com/va/sendMessage?uid=' + encodeURIComponent(uid) +
-              '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + cmd;
+              '&topic=' + encodeURIComponent(topic) + '&type=1&msg=' + encodeURIComponent(msg);
   addLog('远程发送：' + label + '…');
   fetch(url).then(r => r.json()).then(d => {
     if (d && (d.code === 0 || d.code === '0')) waitAck();
@@ -332,6 +366,7 @@ function waitAck() {
         if (msg === 'done')    { addLog('已执行 ✓'); clearInterval(timer); return; }
         if (msg === 'busy')    { addLog('蓝牙优先中，请稍候'); clearInterval(timer); return; }
         if (msg === 'dup')     { addLog('点击过快，已忽略'); clearInterval(timer); return; }
+        if (msg === 'denied')  { addLog('口令错误，请检查「控制口令」'); clearInterval(timer); return; }
         if (msg === 'timeout') { addLog('已下发，但晴天未回应'); clearInterval(timer); return; }
       }
       if (tries >= 7) { clearInterval(timer); addLog('已发送（未收到回执）'); }
@@ -349,12 +384,43 @@ function sendCmd(cmd) {
 /* ======================== 事件绑定 ======================== */
 btnConnect.addEventListener('click', async () => {
   if (channel !== 'ble') return;
-  if (device && device.gatt && device.gatt.connected) device.gatt.disconnect();
-  else await bleConnect();
+  if (device && device.gatt && device.gatt.connected) {
+    manualDisconnect = true;          // 手动断开，不自动重连
+    clearTimeout(reconnectTimer);
+    device.gatt.disconnect();
+  } else {
+    manualDisconnect = false;
+    clearTimeout(reconnectTimer);
+    await bleConnect();
+  }
 });
 
+/* 点按发一次；方向键（01~04）按住超过 280ms 后每 500ms 连续发送，
+   实现"按住一直走"。动作键不连发，避免重复触发。
+   500ms 间隔大于固件 200ms 防抖，不会被误判为重复点击。 */
+const HOLD_DELAY = 280, HOLD_INTERVAL = 500;
+let holdTimer = null, holdInterval = null;
+
+function startHold(btn) {
+  const cmd = parseInt(btn.dataset.cmd, 16);
+  const repeatable = cmd >= 0x01 && cmd <= 0x04;
+  sendCmd(cmd);
+  if (!repeatable) return;
+  holdTimer = setTimeout(() => {
+    holdInterval = setInterval(() => sendCmd(cmd), HOLD_INTERVAL);
+  }, HOLD_DELAY);
+}
+function endHold() {
+  clearTimeout(holdTimer); clearInterval(holdInterval);
+  holdTimer = holdInterval = null;
+}
+
 document.querySelectorAll('[data-cmd]').forEach(btn => {
-  btn.addEventListener('click', () => sendCmd(parseInt(btn.dataset.cmd, 16)));
+  btn.addEventListener('pointerdown', e => { e.preventDefault(); startHold(btn); });
+  ['pointerup', 'pointerleave', 'pointercancel'].forEach(ev =>
+    btn.addEventListener(ev, endHold));
+  btn.addEventListener('click', e => e.preventDefault());       // 防止与 pointerdown 重复
+  btn.addEventListener('contextmenu', e => e.preventDefault()); // 长按不弹系统菜单
 });
 
 /* ======================== 初始化 ======================== */
