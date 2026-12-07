@@ -68,7 +68,7 @@
   var CFG_KEY = 'qd_remote_http_v1';
   var $ = function (id) { return document.getElementById(id); };
   var uid = '', topic = '', token = '';
-  var pollTimer = null;
+  var ackTimer = null;
 
   function setState(text, cls) {
     $('stateText').textContent = text;
@@ -103,25 +103,13 @@
     saveCfg();
     setButtonsEnabled(true);
     setState('已配置，可发送指令', 'on');
-    startPoll();
     return true;
   }
 
-  // 轮询设备在线状态（尽力而为，失败不影响发送）
-  function startPoll() {
-    if (pollTimer) clearInterval(pollTimer);
-    poll();
-    pollTimer = setInterval(poll, 6000);
-  }
-  function poll() {
-    if (!uid) return;
-    var url = 'https://apis.bemfa.com/vb/api/v2/topicInfo?uid=' +
-              encodeURIComponent(uid) + '&topic=' + encodeURIComponent(topic) + '&type=1';
-    fetch(url).then(function (r) { return r.json(); }).then(function (d) {
-      var online = d && d.data && (d.data.online === true || d.data.online === 1);
-      setState(online ? '晴天在线' : '晴天离线（检查它是否联网）', online ? 'on' : 'err');
-    }).catch(function () { /* 忽略轮询失败 */ });
-  }
+  // 在线状态不主动轮询（巴法云没有可靠的主题在线查询接口），
+  // 改为根据「执行回执」判断：收到回执=在线，多次无回执=可能离线。
+  function markOnline() { setState('晴天在线', 'on'); }
+  function markOffline() { setState('晴天可能离线', 'err'); }
 
   $('saveBtn').onclick = function () { if (applyCfg()) log('配置已保存，点下方按钮即可控制'); };
 
@@ -149,16 +137,16 @@
         var t = item && item.unix ? item.unix : 0;
         // 只接受本次发送之后产生的回执（容忍 3 秒时钟偏差）
         if (msg && t >= sentAt - 3) {
-          if (msg === 'done')    { log('已执行 ✓'); clearInterval(timer); return; }
-          if (msg === 'busy')    { log('蓝牙优先中，请稍候'); clearInterval(timer); return; }
-          if (msg === 'dup')     { log('点击过快，已忽略'); clearInterval(timer); return; }
-          if (msg === 'denied')  { log('口令错误，请检查「控制口令」'); clearInterval(timer); return; }
-          if (msg === 'timeout') { log('已下发，但晴天未回应（检查它是否开机/联网）'); clearInterval(timer); return; }
+          if (msg === 'done')    { log('已执行 ✓'); markOnline(); clearInterval(timer); return; }
+          if (msg === 'busy')    { log('蓝牙优先中，请稍候'); markOnline(); clearInterval(timer); return; }
+          if (msg === 'dup')     { log('点击过快，已忽略'); markOnline(); clearInterval(timer); return; }
+          if (msg === 'denied')  { log('口令错误，请检查「控制口令」'); markOnline(); clearInterval(timer); return; }
+          if (msg === 'timeout') { log('已下发，但晴天未回应（检查它是否开机/联网）'); markOnline(); clearInterval(timer); return; }
           // sent / online / 数字指令 → 继续等
         }
-        if (tries >= 7) { clearInterval(timer); log('已发送（未收到回执，晴天可能不在线）'); }
+        if (tries >= 4) { clearInterval(timer); log('已发送（未收到回执，晴天可能离线）'); markOffline(); }
       }).catch(function () {
-        if (tries >= 7) clearInterval(timer);
+        if (tries >= 4) clearInterval(timer);
       });
     }, 800);
   }
@@ -167,14 +155,7 @@
     // 有口令时按 "口令@指令" 发送，固件校验通过才执行
     var msg = token ? token + '@' + cmd : String(cmd);
     log('发送中：' + label + '…');
-    // 先查晴天是否在线：离线直接提示，省掉 5 秒回执等待
-    var info = 'https://apis.bemfa.com/vb/api/v2/topicInfo?uid=' + encodeURIComponent(uid) +
-               '&topic=' + encodeURIComponent(topic) + '&type=1';
-    fetch(info).then(function (r) { return r.json(); }).then(function (d) {
-      var online = d && d.data && (d.data.online === true || d.data.online === 1);
-      if (!online) { log('晴天离线（未联网），指令未发送'); return; }
-      doSend(msg, label);
-    }).catch(function () { doSend(msg, label); });   // 查询失败也照常发送
+    doSend(msg, label);   // 直接发送：不依赖在线查询接口，避免误判拦截
   }
 
   function doSend(msg, label) {
