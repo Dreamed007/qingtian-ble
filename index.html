@@ -157,6 +157,17 @@
     <button class="act" data-cmd="0x09" disabled>恢复<small>09</small></button>
   </div>
 
+  <!-- 音乐控制（仅网页，不触发语音播报） -->
+  <div class="section-label">音乐控制</div>
+  <div class="acts">
+    <button class="act" data-cmd="0x0C" disabled>上一首<small>0C</small></button>
+    <button class="act" data-cmd="0x0D" disabled>停止<small>0D</small></button>
+    <button class="act" data-cmd="0x0E" disabled>调音量<small>0E</small></button>
+    <button class="act" data-cmd="0x0F" disabled>顺序<small>0F</small></button>
+    <button class="act" data-cmd="0x10" disabled>随机<small>10</small></button>
+    <button class="act" data-cmd="0x11" disabled>单曲循环<small>11</small></button>
+  </div>
+
   <!-- 回应日志 -->
   <div class="section-label">晴天回应</div>
   <div class="log-card" id="log">
@@ -183,7 +194,8 @@ const CHAR_WRITE   = '6e400002-b5a3-5378-0d64-20000a1995db';
 const CHAR_NOTIFY  = '6e400003-b5a3-5378-0d64-20000a1995db';
 const CMD_NAME = {
   0x01:'前进',0x02:'后退',0x03:'左转',0x04:'右转',0x05:'握手',0x06:'蹲下',
-  0x07:'表演',0x08:'安静',0x09:'恢复',0x0A:'音乐',0x0B:'下一首'
+  0x07:'表演',0x08:'安静',0x09:'恢复',0x0A:'音乐',0x0B:'下一首',
+  0x0C:'上一首',0x0D:'停止',0x0E:'调音量',0x0F:'顺序',0x10:'随机',0x11:'单曲循环'
 };
 const $ = id => document.getElementById(id);
 const dot = $('dot'), statusTitle = $('statusTitle'), statusDevice = $('statusDevice');
