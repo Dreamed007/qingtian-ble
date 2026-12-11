@@ -30,6 +30,16 @@
   .grid button:disabled{opacity:.4}
   #log{margin-top:12px;font-size:12px;color:#9aa1c9;min-height:18px;text-align:center;width:min(94vw,440px)}
   .hint{font-size:11px;color:#6f76a0;margin-top:10px;line-height:1.7}
+  .vol-row{display:flex;align-items:center;gap:12px;width:min(94vw,440px);margin-top:14px;
+    background:#1a1f3a;border-radius:14px;padding:14px 16px;border:1px solid #2c3459}
+  .vol-row span{font-size:13px;color:#d4d9ff;white-space:nowrap}
+  .vol-row input[type=range]{flex:1;-webkit-appearance:none;appearance:none;height:6px;border-radius:3px;
+    background:linear-gradient(90deg,#5b6ee0,#8f9bff);outline:none}
+  .vol-row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;
+    background:#fff;border:2px solid #8f9bff;cursor:pointer}
+  .vol-row input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;
+    border:2px solid #8f9bff;cursor:pointer}
+  .vol-num{width:26px;text-align:right;color:#aab3ff;font-weight:600}
 </style>
 </head>
 <body>
@@ -64,6 +74,13 @@
     <button data-b="15">顺序</button><button data-b="16">随机</button><button data-b="17">单曲循环</button>
   </div>
 
+  <!-- 音量滑块：拖动即调，发送 "18,音量" -->
+  <div class="vol-row">
+    <span>音量</span>
+    <input id="vol" type="range" min="0" max="30" step="1" value="15" disabled>
+    <span id="volVal" class="vol-num">15</span>
+  </div>
+
   <div id="log">先填私钥并保存</div>
 
 <script>
@@ -89,6 +106,7 @@
   function setButtonsEnabled(on) {
     var bs = $('grid').querySelectorAll('button');
     for (var i = 0; i < bs.length; i++) bs[i].disabled = !on;
+    $('vol').disabled = !on;
   }
   setButtonsEnabled(false);
 
@@ -183,6 +201,21 @@
       log('网络错误：' + e.message + '（可能被浏览器跨域拦截）');
     });
   }
+
+  /* 音量滑块：拖动实时发送 "18,音量"（150ms 节流） */
+  var volTimer = null;
+  function sendVolume(v) {
+    var raw = '18,' + v;
+    var msg = token ? token + '@' + raw : raw;
+    log('发送：音量 ' + v + '…');
+    doSend(msg, '音量 ' + v);
+  }
+  $('vol').addEventListener('input', function () {
+    var v = parseInt(this.value, 10);
+    $('volVal').textContent = v;
+    clearTimeout(volTimer);
+    volTimer = setTimeout(function () { sendVolume(v); }, 150);
+  });
 
   /* 点按发一次；方向键（1~4）按住超过 280ms 后每 500ms 连发，实现"按住一直走"。
      动作键不连发。500ms 间隔大于固件 200ms 防抖，不会被误判为重复点击。 */

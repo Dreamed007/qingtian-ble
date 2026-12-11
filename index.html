@@ -70,6 +70,16 @@
   .act:active{transform:scale(.97);background:var(--accent-soft);}
   .act small{display:block;font-size:10.5px;color:var(--ink-soft);font-weight:400;margin-top:2px;}
   [disabled]{opacity:.4;pointer-events:none;}
+  .vol-row{display:flex;align-items:center;gap:12px;margin-top:13px;padding:14px 16px;
+    background:var(--card);border-radius:17px;box-shadow:var(--shadow);}
+  .vol-label{font-size:13px;font-weight:600;color:var(--ink);white-space:nowrap;}
+  .vol-row input[type=range]{flex:1;-webkit-appearance:none;appearance:none;height:6px;border-radius:3px;
+    background:linear-gradient(90deg,#E8B08A,#D98E63);outline:none;}
+  .vol-row input[type=range]::-webkit-slider-thumb{-webkit-appearance:none;width:20px;height:20px;border-radius:50%;
+    background:#fff;border:2px solid #D98E63;box-shadow:0 2px 6px rgba(0,0,0,.18);cursor:pointer;}
+  .vol-row input[type=range]::-moz-range-thumb{width:20px;height:20px;border-radius:50%;background:#fff;
+    border:2px solid #D98E63;cursor:pointer;}
+  .vol-num{font-size:13px;font-weight:600;color:#B5724A;width:26px;text-align:right;}
 
   .log-card{background:rgba(255,255,255,.72);border:1px solid var(--line);border-radius:18px;
     padding:13px 15px;min-height:60px;max-height:150px;overflow-y:auto;font-size:12.5px;line-height:1.85;
@@ -168,6 +178,13 @@
     <button class="act" data-cmd="0x11" disabled>单曲循环<small>11</small></button>
   </div>
 
+  <!-- 音量滑块：拖动即调，发送 [0x12, 音量] -->
+  <div class="vol-row">
+    <span class="vol-label">音量</span>
+    <input id="vol" type="range" min="0" max="30" step="1" value="15" disabled>
+    <span id="volVal" class="vol-num">15</span>
+  </div>
+
   <!-- 回应日志 -->
   <div class="section-label">晴天回应</div>
   <div class="log-card" id="log">
@@ -195,7 +212,8 @@ const CHAR_NOTIFY  = '6e400003-b5a3-5378-0d64-20000a1995db';
 const CMD_NAME = {
   0x01:'前进',0x02:'后退',0x03:'左转',0x04:'右转',0x05:'握手',0x06:'蹲下',
   0x07:'表演',0x08:'安静',0x09:'恢复',0x0A:'音乐',0x0B:'下一首',
-  0x0C:'上一首',0x0D:'停止',0x0E:'调音量',0x0F:'顺序',0x10:'随机',0x11:'单曲循环'
+  0x0C:'上一首',0x0D:'停止',0x0E:'调音量',0x0F:'顺序',0x10:'随机',0x11:'单曲循环',
+  0x12:'音量'
 };
 const $ = id => document.getElementById(id);
 const dot = $('dot'), statusTitle = $('statusTitle'), statusDevice = $('statusDevice');
@@ -259,6 +277,8 @@ function refreshUI() {
 
 function setButtonsEnabled(on) {
   document.querySelectorAll('[data-cmd]').forEach(el => { el.disabled = !on; });
+  const vol = $('vol');
+  if (vol) vol.disabled = !on;
 }
 
 /* ======================== 蓝牙逻辑 ======================== */
@@ -293,10 +313,10 @@ async function bleConnect() {
   } finally { connecting = false; refreshUI(); }
 }
 
-function sendByteBLE(cmd) {
+function sendBytesBLE(bytes) {
   if (!charWrite) return;
   sendChain = sendChain.then(async () => {
-    const data = new Uint8Array([cmd]);
+    const data = new Uint8Array(bytes);
     try {
       if (charWrite.properties && charWrite.properties.writeWithoutResponse)
         await charWrite.writeValueWithoutResponse(data);
@@ -304,6 +324,7 @@ function sendByteBLE(cmd) {
     } catch (err) { addLog('发送失败：' + err.message); }
   });
 }
+function sendByteBLE(cmd) { sendBytesBLE([cmd]); }
 
 function onBleNotify(event) {
   const dv = event.target.value;
@@ -408,6 +429,25 @@ function sendCmd(cmd) {
   if (channel === 'ble') sendByteBLE(cmd);
   else sendRemote(cmd, label);
 }
+
+/* 音量滑块：蓝牙发 [0x12, 音量] 两字节；远程发 "18,音量" 字符串 */
+function sendVolume(v) {
+  if (channel === 'ble') { sendBytesBLE([0x12, v]); return; }
+  const raw = '18,' + v;
+  const msg = token ? token + '@' + raw : raw;
+  addLog('远程发送：音量 ' + v + '…');
+  doSendRemote(msg, '音量');
+}
+
+/* 滑块拖动：实时更新数字，150ms 节流后发送（避免刷屏） */
+const volInput = $('vol'), volNum = $('volVal');
+let volTimer = null;
+volInput.addEventListener('input', () => {
+  const v = parseInt(volInput.value, 10);
+  volNum.textContent = v;
+  clearTimeout(volTimer);
+  volTimer = setTimeout(() => sendVolume(v), 150);
+});
 
 /* ======================== 事件绑定 ======================== */
 btnConnect.addEventListener('click', async () => {
