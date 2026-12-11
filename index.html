@@ -368,25 +368,37 @@ function doSendRemote(msg, label) {
   }).catch(e => addLog('网络错误：' + e.message));
 }
 
+let ackTimer = null;
 function waitAck() {
-  const sentAt = Date.now() / 1000;
+  if (ackTimer) { clearInterval(ackTimer); ackTimer = null; }   // 连点时只保留最新一次的轮询
+  // 容差放宽 5 秒：电脑时间与巴法云服务器时间有偏差时，不再误删回执
+  const sentAt = Date.now() / 1000 - 5;
   let tries = 0;
-  const timer = setInterval(() => {
+  const ACK_WORDS = ['done', 'busy', 'dup', 'denied', 'timeout'];
+  ackTimer = setInterval(() => {
     tries++;
+    const timer = ackTimer;
     const url = 'https://apis.bemfa.com/va/getmsg?uid=' + encodeURIComponent(uid) +
                 '&topic=' + encodeURIComponent(topic) + '&type=1';
     fetch(url).then(r => r.json()).then(d => {
-      const item = d && d.data && d.data[0];
-      const msg = item && item.msg, t = item && item.unix ? item.unix : 0;
-      if (msg && t >= sentAt - 3) {
-        if (msg === 'done')    { addLog('已执行 ✓'); clearInterval(timer); return; }
-        if (msg === 'busy')    { addLog('蓝牙优先中，请稍候'); clearInterval(timer); return; }
-        if (msg === 'dup')     { addLog('点击过快，已忽略'); clearInterval(timer); return; }
-        if (msg === 'denied')  { addLog('口令错误，请检查「控制口令」'); clearInterval(timer); return; }
-        if (msg === 'timeout') { addLog('已下发，但晴天未回应'); clearInterval(timer); return; }
+      const list = (d && d.data) || [];
+      for (const item of list) {          // 从最新往旧找，命中回执词才算数
+        const msg = item && item.msg ? String(item.msg).trim() : '';
+        const t = item && item.unix ? item.unix : 0;
+        if (!ACK_WORDS.includes(msg)) continue;
+        if (t && t < sentAt) continue;
+        clearInterval(timer); if (ackTimer === timer) ackTimer = null;
+        if (msg === 'done')         addLog('已执行 ✓');
+        else if (msg === 'busy')    addLog('蓝牙优先中，请稍候');
+        else if (msg === 'dup')     addLog('点击过快，已忽略');
+        else if (msg === 'denied')  addLog('口令错误，请检查「控制口令」');
+        else if (msg === 'timeout') addLog('已下发，但晴天未回应');
+        return;
       }
-      if (tries >= 4) { clearInterval(timer); addLog('已发送（未收到回执，晴天可能离线）'); }
-    }).catch(() => { if (tries >= 4) clearInterval(timer); });
+      if (tries >= 8) { clearInterval(timer); if (ackTimer === timer) ackTimer = null; addLog('已发送（未收到回执，晴天可能离线）'); }
+    }).catch(() => {
+      if (tries >= 8) { clearInterval(timer); if (ackTimer === timer) ackTimer = null; addLog('已发送（未收到回执，晴天可能离线）'); }
+    });
   }, 800);
 }
 
